@@ -9,6 +9,8 @@ load_dotenv(ROOT / ".env.example")
 
 
 def number(key: str, kind=float, minimum=0, maximum=float("inf")):
+    if getenv(key) is None:
+        raise ValueError(f"Missing {key}")
     value = kind(getenv(key))
     if not isfinite(value) or not minimum <= value <= maximum:
         raise ValueError(f"Invalid {key}")
@@ -18,7 +20,6 @@ def number(key: str, kind=float, minimum=0, maximum=float("inf")):
 DB = ROOT / getenv("DATABASE_PATH")
 IMAGES = ROOT / getenv("SNAPSHOT_DIR")
 QUALITY = number("JPEG_QUALITY", int, 1, 100)
-THRESHOLD = number("CONFIDENCE_THRESHOLD", maximum=1)
 FPS = number("INFERENCE_FPS", float, 0.01)
 FRAMES = number("CONFIRMATION_FRAMES", int, 1)
 RESET = number("EVENT_RESET_SECONDS")
@@ -31,6 +32,11 @@ CLASSES = {
 }
 HOST = getenv("HOST")
 PORT = number("PORT", int, 1, 65535)
+THRESHOLDS = {
+    label: number(f"{label.upper()}_CONFIDENCE_THRESHOLD", maximum=1)
+    for label in CLASSES
+}
+
 if HOST != "127.0.0.1" or DEVICE not in ("auto", "cpu", "mps") or not CLASSES:
     raise ValueError("Check HOST, MODEL_DEVICE and DETECTION_CLASSES")
 

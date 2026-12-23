@@ -25,10 +25,7 @@ class Tests(unittest.TestCase):
             [1, 2, 3, 4, 0.4, 3],
             [1, 2, 3, 4, 0.99, 1],
         ]
-        with patch.object(cfg, "THRESHOLD", 0.5):
-            result = main.detector.best_matches(
-                boxes, {8: "hug", 3: "kiss"}, cfg.THRESHOLD
-            )
+        result = main.detector.best_matches(boxes, {8: "hug", 3: "kiss"}, 0.5)
         self.assertEqual(result, {"hug": (0.9, (2, 3, 4, 5))})
 
     def test_worker_storage(self):
@@ -43,7 +40,7 @@ class Tests(unittest.TestCase):
                 DB=Path(folder) / "app.db",
                 IMAGES=Path(folder) / "images",
                 FRAMES=3,
-                THRESHOLD=0.5,
+                THRESHOLDS={"hug": 0.45, "kiss": 0.685},
                 CLASSES={"hug", "kiss"},
                 FPS=100,
             ),
@@ -93,9 +90,14 @@ class Tests(unittest.TestCase):
     def test_independent_activities(self):
         events = {}
         box = (0, 0, 10, 10)
-        with patch.multiple(cfg, CLASSES={"hug", "kiss"}, FRAMES=2, THRESHOLD=0.5):
-            first = {"hug": (0.5, box), "kiss": (0.4, box)}
-            both = {"hug": (0.9, box), "kiss": (0.8, box)}
+        with patch.multiple(
+            cfg,
+            CLASSES={"hug", "kiss"},
+            FRAMES=2,
+            THRESHOLDS={"hug": 0.45, "kiss": 0.685},
+        ):
+            first = {"hug": (0.45, box), "kiss": (0.684, box)}
+            both = {"hug": (0.9, box), "kiss": (0.685, box)}
             self.assertEqual(list(confirmed(events, first, 0)), [])
             hits = list(confirmed(events, both, 1))
             self.assertEqual([hit[0] for hit in hits], ["hug"])
