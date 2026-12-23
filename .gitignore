@@ -1,0 +1,11 @@
+.env
+.venv/
+node_modules/
+__pycache__/
+*.db
+*.db-wal
+*.db-shm
+*.pt
+*.onnx
+backend/data/
+dist/
