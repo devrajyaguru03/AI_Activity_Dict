@@ -107,7 +107,7 @@ Wait a few seconds and repeat the two `lsof` checks above. If neither returns a 
 
    ```sh
    cd ~/Desktop/AI_Activity_Dict/backend
-   uv run python -c 'import config as c; print(c.MODEL); print("Valid path:", c.MODEL.is_absolute() and c.MODEL.is_file() and c.MODEL.suffix.lower() == ".pt"); print("Classes:", sorted(c.CLASSES)); print("Confidence:", c.THRESHOLD)'
+   uv run python -c 'import config as c; print(c.MODEL); print("Valid path:", c.MODEL.is_absolute() and c.MODEL.is_file() and c.MODEL.suffix.lower() == ".pt"); print("Classes:", sorted(c.CLASSES)); print("Confidence:", c.THRESHOLDS)'
    ```
 
    Expect `Valid path: True`. This checks the file location. Model compatibility is checked during startup.
@@ -125,7 +125,7 @@ Wait a few seconds and repeat the two `lsof` checks above. If neither returns a 
 | --- | --- |
 | Model moved, renamed or replaced with compatible YOLO detection weights | `MODEL_PATH` in `backend/.env` |
 | Model class IDs changed but names stayed the same | Nothing. IDs are read from the weights at startup |
-| Labels changed, for example to hugging and kissing | Set `DETECTION_CLASSES=hugging,kissing` to match the actual labels. Every configured label must exist. Matching ignores case |
+| Labels changed, for example to hugging and kissing | Set `DETECTION_CLASSES=hugging,kissing` to match the actual labels. Set matching HUGGING_CONFIDENCE_THRESHOLD and KISSING_CONFIDENCE_THRESHOLD values too. Every configured label must exist. Matching ignores case |
 | Force CPU inference | Set `MODEL_DEVICE=cpu`. Automatic mode tries supported Apple MPS and falls back to CPU if warmup fails |
 | Adjust confidence, timing or confirmation | Edit the corresponding values in `backend/.env` and restart FastAPI |
 | Switch to ONNX, classification, segmentation or a different prediction format | Adapt `load()` and output handling in [backend/detector.py](backend/detector.py). The current loader expects an Ultralytics object detection `.pt` model |
@@ -179,11 +179,12 @@ Each registration gets its own SQLite camera ID. Different companies can registe
 
 ### Detection settings
 
-The following values are the template defaults. **This Mac's local configuration used `CONFIDENCE_THRESHOLD=0.30` (30%) when this guide was written.** Check `backend/.env` for your active values. A lower threshold can increase false alerts.
+Set each activity’s minimum score in `backend/.env` and restart the backend. Use the uppercase model label followed by `_CONFIDENCE_THRESHOLD` and a value from 0 to 1. Lower thresholds can increase false alerts.
 
 | Setting | Template value | Meaning |
 | --- | --- | --- |
-| `CONFIDENCE_THRESHOLD` | `0.50` | Minimum score for a qualifying frame |
+| `KISS_CONFIDENCE_THRESHOLD` | `0.685` | Minimum kiss score (68.5%) |
+| `HUG_CONFIDENCE_THRESHOLD` | `0.45` | Minimum hug score (45%) |
 | `INFERENCE_FPS` | `5` | Maximum processing rate per camera. Browser upload is separately capped near 5 FPS |
 | `CONFIRMATION_FRAMES` | `3` | Consecutive qualifying frames needed |
 | `ALERT_COOLDOWN_SECONDS` | `15` | Minimum interval after a saved event |

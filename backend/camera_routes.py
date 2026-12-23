@@ -74,7 +74,7 @@ def cameras(user: CurrentUser):
                 "frames": cam.frames,
                 "peaks": cam.peaks.copy(),
                 "streaks": cam.streaks.copy(),
-                "threshold": cfg.THRESHOLD,
+                "thresholds": cfg.THRESHOLDS,
                 "required": cfg.FRAMES,
                 "error": cam.detection_error,
             }

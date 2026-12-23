@@ -11,7 +11,7 @@ export type Camera = {
     frames: number;
     peaks: Record<string, number>;
     streaks: Record<string, number>;
-    threshold: number;
+    thresholds: Record<string, number>;
     required: number;
     error: string;
   };

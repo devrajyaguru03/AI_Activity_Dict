@@ -43,7 +43,7 @@ def confirmed(
     for label in cfg.CLASSES:
         event = events.setdefault(label, Activity())
         match = matches.get(label)
-        if match is None or not cfg.THRESHOLD <= match[0] <= 1:
+        if match is None or not cfg.THRESHOLDS[label] <= match[0] <= 1:
             event.confirm(False, now)
         elif event.confirm(True, now):
             yield label, match, event
@@ -91,7 +91,7 @@ def load() -> Predictor | None:
         device = "mps" if mps and cfg.DEVICE != "cpu" else "cpu"
 
         # Include weak candidates for diagnostics. confirmed() enforces the alert threshold.
-        minimum = min(0.05, cfg.THRESHOLD)
+        minimum = min(0.05, *cfg.THRESHOLDS.values())
 
         def predict(frame) -> dict[str, Match]:
             result = model.predict(

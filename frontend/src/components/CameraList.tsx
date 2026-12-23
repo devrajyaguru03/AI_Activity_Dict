@@ -120,15 +120,14 @@ export default function CameraList({
 function Diagnostics({ data }: { data: NonNullable<Camera["diagnostics"]> }) {
   return (
     <div className="mt-2 text-xs text-slate-600 leading-5">
-      {data.frames} frames · Need {data.required} in a row at ≥
-      {Math.round(data.threshold * 100)}%
+      {data.frames} frames · Need {data.required} in a row
       {Object.entries(data.streaks).map(([label, count]) => (
         <div key={label}>
           <span className="capitalize">{label}</span> peak{" "}
           {data.peaks[label] != null
             ? (data.peaks[label] * 100).toFixed(1) + "%"
             : "—"}{" "}
-          · Best run {count}
+          · Need ≥{Number((data.thresholds[label] * 100).toFixed(3))}% · Best run {count}
         </div>
       ))}
       {data.error && <p role="alert">{data.error}</p>}
