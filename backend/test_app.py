@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from threading import Thread
@@ -28,9 +28,68 @@ class Tests(unittest.TestCase):
         result = main.detector.best_matches(boxes, {8: "hug", 3: "kiss"}, 0.5)
         self.assertEqual(result, {"hug": (0.9, (2, 3, 4, 5))})
 
+    def test_pair_geometry(self):
+        valid = main.detector.valid_pair
+        box = (0, 0, 200, 200)
+        left = (10, 10, 70, 180)
+        right = (55, 15, 120, 190)
+        far = (130, 10, 190, 180)
+        for people in ([], [left], [left, far], [left, (11, 10, 71, 180)],
+                       [left, (55, 20, 70, 60)], [left, (50, -120, 110, 40)],
+                       [(0, 0, 60, 80), (50, 100, 110, 190)]):
+            self.assertFalse(valid(box, people))
+        self.assertTrue(valid(box, [far, left, right]))
+
+    def test_conditional_verification(self):
+        detect = Mock(return_value=[(0, 0, 60, 100), (45, 0, 100, 100)])
+        labels = {0: "hug", 1: "kiss"}
+        select = main.detector.best_matches
+        rows = [[0, 0, 100, 100, 0.3, 0]]
+        select(rows, labels, 0.05, detect)
+        detect.assert_not_called()
+        rows.extend([[200, 0, 300, 100, 0.99, 0], [0, 0, 100, 100, 0.8, 0],
+                     [0, 0, 100, 100, 0.9, 1]])
+        matches = select(rows, labels, 0.05, detect)
+        detect.assert_called_once()
+        self.assertEqual(matches["hug"][0], 0.8)
+        self.assertEqual(matches["kiss"][0], 0.9)
+
+    def test_verifier_failure(self):
+        activity = Mock(task="detect")
+        activity.names = {0: "hug", 1: "kiss"}
+        result = Mock()
+        result.boxes.data.cpu.return_value.tolist.return_value = [[0, 0, 100, 100, 0.99, 0]]
+        activity.predict.return_value = [result]
+        person = Mock(task="detect")
+        person.names = {0: "person"}
+        person.predict.side_effect = RuntimeError("verification unavailable")
+        module = Mock()
+        module.YOLO.side_effect = [activity, person]
+        path = Mock()
+        path.suffix = ".pt"
+        with (
+            patch.multiple(cfg, MODEL=path, PERSON_MODEL=path, VERIFY=True, DEVICE="cpu"),
+            patch.dict("sys.modules", {"torch": Mock(), "ultralytics": module}),
+            patch.dict("os.environ"),
+            self.assertLogs(level="ERROR"),
+        ):
+            predict = main.detector.load()
+            self.assertEqual(predict(np.zeros((100, 100, 3), dtype=np.uint8)), {})
+            self.assertEqual(module.YOLO.call_count, 2)
+            self.assertEqual(person.predict.call_args.kwargs["classes"], [0])
+
+    def test_location_window(self):
+        a, b = (0, 0, 100, 100), (200, 0, 300, 100)
+        for frames, expected in [
+            ([a, a], True), ([a, None, a], True), ([a, b, a], True),
+            ([a, None, b], False), ([a, a, None], False),
+            ([a, None, None, a], False), ([a, (20, 0, 120, 100)], True),
+        ]:
+            event = Activity()
+            self.assertEqual([event.confirm(box, i / 5) for i, box in enumerate(frames)][-1], expected)
+
     def test_worker_storage(self):
         from threading import Event, Lock
-        from unittest.mock import Mock
         import worker
 
         with (
@@ -57,7 +116,8 @@ class Tests(unittest.TestCase):
                 stop=Event(),
                 peaks={},
                 streaks={},
-                take=lambda: (1 + cam.frames, frame),
+                generation=0,
+                take=lambda: (1 + cam.frames, frame, cam.generation),
             )
 
             def predict(image):
@@ -73,19 +133,20 @@ class Tests(unittest.TestCase):
 
     def test_event(self):
         with patch.multiple(cfg, FRAMES=3, RESET=3, COOLDOWN=15):
+            box = (0, 0, 10, 10)
             event = Activity()
             hits = []
             for t in range(41):
-                if event.confirm(t not in range(32, 36), t):
+                if event.confirm(box if t not in range(32, 36) else None, t):
                     hits.append(t)
                     event.recorded(t)
             self.assertEqual(hits, [2, 38])
-            event.confirm(False, 41)
-            event.confirm(False, 44)
-            self.assertFalse(event.confirm(True, 45))
-            self.assertFalse(event.confirm(True, 53))
-            self.assertFalse(event.confirm(True, 54))
-            self.assertTrue(event.confirm(True, 55))
+            event.confirm(None, 41)
+            event.confirm(None, 44)
+            self.assertFalse(event.confirm(box, 45))
+            self.assertFalse(event.confirm(box, 53))
+            self.assertFalse(event.confirm(box, 54))
+            self.assertTrue(event.confirm(box, 55))
 
     def test_independent_activities(self):
         events = {}

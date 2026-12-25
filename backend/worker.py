@@ -24,14 +24,16 @@ def run(predict: Predictor, shutdown: Event) -> None:
             item = cam.take()
             if item is None:
                 continue
-            now, frame = item
+            now, frame, generation = item
             due[cam] = monotonic() + 1 / cfg.FPS
-            events = states.setdefault(cam, {})
+            if cam not in states or states[cam][0] != generation:
+                states[cam] = (generation, {})
+            events = states[cam][1]
             try:
                 stage = "Inference"
                 matches = predict(frame)
                 with cam.lock:
-                    if cam.stop.is_set():
+                    if cam.stop.is_set() or cam.generation != generation:
                         continue
                     cam.frames += 1
                     for label, (score, _) in matches.items():
@@ -44,6 +46,8 @@ def run(predict: Predictor, shutdown: Event) -> None:
                     for label, state in events.items():
                         cam.streaks[label] = max(state.count, cam.streaks.get(label, 0))
             except Exception:
+                if stage == "Inference":
+                    list(confirmed(events, {}, now))
                 cam.detection_error = f"{stage} failed during this session"
                 logging.exception(
                     "Inference or snapshot failed for camera %d", cam.row["id"]

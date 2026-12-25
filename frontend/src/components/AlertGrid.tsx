@@ -7,7 +7,7 @@ export default function AlertGrid() {
   const [image, setImage] = useState("");
   const { data, error, refresh } = usePoll<{ items: Alert[]; more: boolean }>(
     "/alerts?limit=" + limit,
-    2000,
+    500,
   );
   async function remove(id: number) {
     if (!confirm("Delete this alert and its snapshot permanently?")) return;

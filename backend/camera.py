@@ -34,6 +34,7 @@ class Camera:
         self.stop = Event()
         self.latest = None
         self.lock = Lock()
+        self.generation = 0
         self.frames = 0
         self.peaks = {}
         self.streaks = {}
@@ -48,7 +49,7 @@ class Camera:
         with self.lock:
             if not self.stop.is_set():
                 self.last_frame = monotonic()
-                self.latest = (self.last_frame, frame)
+                self.latest = (self.last_frame, frame, self.generation)
                 self.status = "Online"
 
     def run(self) -> None:
@@ -67,6 +68,7 @@ class Camera:
                 if capture is not None:
                     capture.release()
                 with self.lock:
+                    self.generation += 1
                     self.latest = None
                     self.status = "Offline"
             if not self.stop.wait(cfg.RETRY):
