@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from threading import Thread
@@ -18,6 +18,32 @@ import camera
 
 
 class Tests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(cfg, "LIVE_PREVIEW", True))
+
+    def test_preview_disabled(self):
+        from threading import Event
+        import worker
+
+        cam = camera.Camera(dict(id=1, source_type="usb"))
+        cam.receive(np.zeros((30, 40, 3), dtype=np.uint8))
+        done = Event()
+
+        def predict(frame):
+            done.set()
+            return {"hug": (0.99, (1, 2, 20, 25))}
+
+        with (
+            patch.multiple(cfg, LIVE_PREVIEW=False, FRAMES=1),
+            patch.object(camera, "running", return_value=[cam]),
+            patch.object(worker, "preview_jpeg") as encode,
+            patch.object(alerts, "save") as save,
+        ):
+            worker.run(predict, done)
+            encode.assert_not_called()
+            save.assert_called_once()
+            self.assertIsNone(cam.preview)
+
     def test_model_boxes(self):
         boxes = [
             [1, 2, 3, 4, 0.6, 8],
@@ -28,9 +54,103 @@ class Tests(unittest.TestCase):
         result = main.detector.best_matches(boxes, {8: "hug", 3: "kiss"}, 0.5)
         self.assertEqual(result, {"hug": (0.9, (2, 3, 4, 5))})
 
+    def test_pair_geometry(self):
+        valid = main.detector.valid_pair
+        box = (0, 0, 200, 200)
+        left = (10, 10, 70, 180)
+        right = (55, 15, 120, 190)
+        far = (130, 10, 190, 180)
+        for people in ([], [left], [left, far], [left, (11, 10, 71, 180)],
+                       [left, (55, 20, 70, 60)], [left, (50, -120, 110, 40)],
+                       [(0, 0, 60, 80), (50, 100, 110, 190)]):
+            self.assertFalse(valid(box, people))
+        self.assertTrue(valid(box, [far, left, right]))
+
+    def test_conditional_verification(self):
+        detect = Mock(return_value=[(0, 0, 60, 100), (45, 0, 100, 100)])
+        labels = {0: "hug", 1: "kiss"}
+        select = main.detector.best_matches
+        rows = [[0, 0, 100, 100, 0.3, 0]]
+        select(rows, labels, 0.05, detect)
+        detect.assert_not_called()
+        rows.extend([[200, 0, 300, 100, 0.99, 0], [0, 0, 100, 100, 0.8, 0],
+                     [0, 0, 100, 100, 0.9, 1]])
+        matches = select(rows, labels, 0.05, detect)
+        detect.assert_called_once()
+        self.assertEqual(matches["hug"][0], 0.8)
+        self.assertEqual(matches["kiss"][0], 0.9)
+
+    def test_verifier_failure(self):
+        activity = Mock(task="detect")
+        activity.names = {0: "hug", 1: "kiss"}
+        result = Mock()
+        result.boxes.data.cpu.return_value.tolist.return_value = [[0, 0, 100, 100, 0.99, 0]]
+        activity.predict.return_value = [result]
+        person = Mock(task="detect")
+        person.names = {0: "person"}
+        person.predict.side_effect = RuntimeError("verification unavailable")
+        module = Mock()
+        module.YOLO.side_effect = [activity, person]
+        path = Mock()
+        path.suffix = ".pt"
+        with (
+            patch.multiple(cfg, MODEL=path, PERSON_MODEL=path, VERIFY=True, DEVICE="cpu"),
+            patch.dict("sys.modules", {"torch": Mock(), "ultralytics": module}),
+            patch.dict("os.environ"),
+            self.assertLogs(level="ERROR"),
+        ):
+            predict = main.detector.load()
+            self.assertEqual(predict(np.zeros((100, 100, 3), dtype=np.uint8)), {})
+            self.assertEqual(module.YOLO.call_count, 2)
+            self.assertEqual(person.predict.call_args.kwargs["classes"], [0])
+
+    def test_location_window(self):
+        a, b = (0, 0, 100, 100), (200, 0, 300, 100)
+        for frames, expected in [
+            ([a, a], True), ([a, None, a], True), ([a, b, a], True),
+            ([a, None, b], False), ([a, a, None], False),
+            ([a, None, None, a], False), ([a, (20, 0, 120, 100)], True),
+        ]:
+            event = Activity()
+            self.assertEqual([event.confirm(box, i / 5) for i, box in enumerate(frames)][-1], expected)
+
+    def test_previews(self):
+        from threading import Event
+        import worker
+
+        cams = [camera.Camera(dict(id=i, source_type="usb")) for i in range(3)]
+        frame = np.zeros((480, 960, 3), dtype=np.uint8)
+        for cam in cams:
+            cam.receive(frame)
+        done = Event()
+
+        def predict(image):
+            if cams[1].frames:
+                # Disconnect while the last prediction is in flight.
+                cams[2].generation += 1
+                done.set()
+            return {} if cams[0].frames else {"hug": (0.1, (30, 40, 200, 300))}
+
+        with (
+            patch.object(camera, "running", return_value=cams),
+            patch.object(alerts, "save") as save,
+            patch.object(worker, "preview_jpeg", wraps=worker.preview_jpeg) as encode,
+        ):
+            worker.run(predict, done)
+            save.assert_not_called()
+            self.assertEqual(encode.call_count, 2)
+        self.assertFalse(frame.any())
+        annotated, clean = [
+            camera.cv2.imdecode(np.frombuffer(cam.preview, np.uint8), 1)
+            for cam in cams[:2]
+        ]
+        self.assertEqual(annotated.shape, (320, 640, 3))
+        self.assertTrue(annotated.any())
+        self.assertFalse(clean.any())
+        self.assertIsNone(cams[2].preview)
+
     def test_worker_storage(self):
         from threading import Event, Lock
-        from unittest.mock import Mock
         import worker
 
         with (
@@ -57,7 +177,8 @@ class Tests(unittest.TestCase):
                 stop=Event(),
                 peaks={},
                 streaks={},
-                take=lambda: (1 + cam.frames, frame),
+                generation=0,
+                take=lambda: (1 + cam.frames, frame, cam.generation),
             )
 
             def predict(image):
@@ -65,7 +186,11 @@ class Tests(unittest.TestCase):
                     done.set()
                 return {"hug": (0.8, (10, 20, 80, 90)), "kiss": (0.2, (5, 6, 7, 8))}
 
-            with patch.object(camera, "running", return_value=[cam]):
+            with (
+                patch.object(camera, "running", return_value=[cam]),
+                patch.object(worker, "preview_jpeg", side_effect=RuntimeError),
+                self.assertLogs(level="ERROR"),
+            ):
                 worker.run(predict, done)
             self.assertEqual([r["activity"] for r in db.alerts(10, owner)], ["hug"])
             self.assertTrue(alerts.path_for(1, owner).is_file())
@@ -73,19 +198,20 @@ class Tests(unittest.TestCase):
 
     def test_event(self):
         with patch.multiple(cfg, FRAMES=3, RESET=3, COOLDOWN=15):
+            box = (0, 0, 10, 10)
             event = Activity()
             hits = []
             for t in range(41):
-                if event.confirm(t not in range(32, 36), t):
+                if event.confirm(box if t not in range(32, 36) else None, t):
                     hits.append(t)
                     event.recorded(t)
             self.assertEqual(hits, [2, 38])
-            event.confirm(False, 41)
-            event.confirm(False, 44)
-            self.assertFalse(event.confirm(True, 45))
-            self.assertFalse(event.confirm(True, 53))
-            self.assertFalse(event.confirm(True, 54))
-            self.assertTrue(event.confirm(True, 55))
+            event.confirm(None, 41)
+            event.confirm(None, 44)
+            self.assertFalse(event.confirm(box, 45))
+            self.assertFalse(event.confirm(box, 53))
+            self.assertFalse(event.confirm(box, 54))
+            self.assertTrue(event.confirm(box, 55))
 
     def test_independent_activities(self):
         events = {}
@@ -179,11 +305,16 @@ class Tests(unittest.TestCase):
                             self.assertIn("SameSite=lax", header)
                             cookie = header.split(";")[0]
                         body = response.read()
+                        if path.endswith("/preview"):
+                            self.assertIn("no-store", response.headers["Cache-Control"])
+                        if status == 204:
+                            return
                         if response.headers.get_content_type() == "image/jpeg":
                             return body
                         self.assertNotIn(b"secret", body)
                         return json.loads(body)
 
+                call("cameras/3/preview", status=401)
                 self.assertFalse(call("health")["model_ready"])
                 call("cameras", status=401)
                 call("alerts", status=401)
@@ -312,13 +443,27 @@ class Tests(unittest.TestCase):
                 call("cameras/3/frame", "POST", frame)
                 self.assertEqual(call("cameras")[1]["status"], "Online")
                 self.assertEqual(camera.running()[0].take()[1].shape, (30, 40, 3))
+                cam = camera.running()[0]
+                call("cameras/3/preview", status=204)
+                cam.preview = frame
+                self.assertEqual(call("cameras/3/preview"), frame)
+                self.assertTrue(call("health")["live_preview"])
+                with patch.object(cfg, "LIVE_PREVIEW", False):
+                    self.assertFalse(call("health")["live_preview"])
+                    call("cameras/3/preview", status=204)
                 cookie = b_cookie
+                call("cameras/3/preview", status=404)
                 call("cameras/3/frame", "POST", frame, 404)
                 call("cameras/2/start", "POST", status=409)
                 camera.running()[0].last_frame -= 11
                 camera.expire_webcams()
+                self.assertIsNone(cam.preview)
                 call("cameras/2/start", "POST")
+                cam = camera.running()[0]
+                cam.preview = frame
                 call("cameras/2/stop", "POST")
+                self.assertIsNone(cam.preview)
+                call("cameras/2/preview", status=404)
                 call("cameras/2/frame", "POST", frame, 404)
                 main.app.state.ready = False
                 cookie = a_cookie

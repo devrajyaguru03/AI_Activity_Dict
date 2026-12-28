@@ -1,3 +1,4 @@
+import LivePreview from "./components/LivePreview";
 import { useWebcam } from "./useWebcam";
 import AuthForm from "./components/AuthForm";
 import { useState, useEffect } from "react";
@@ -73,7 +74,7 @@ function Dashboard({ user, logout }: { user: User; logout: () => void }) {
       setLeaving(false);
     }
   }
-  const health = usePoll<{ model_ready: boolean }>("/health", 5000);
+  const health = usePoll<{ model_ready: boolean; live_preview: boolean }>("/health", 5000);
   const cameras = usePoll<Camera[]>("/cameras", 5000);
   const webcam = useWebcam(cameras.refresh);
   const [editing, edit] = useState<Camera | null>();
@@ -107,6 +108,9 @@ function Dashboard({ user, logout }: { user: User; logout: () => void }) {
         </div>
       </header>
       <main className="wrap py-10">
+        {health.data?.live_preview && cameras.data && !cameras.error && (
+          <LivePreview cameras={cameras.data} />
+        )}
         <div className="flex items-center justify-between gap-2 mb-5">
           <h2>Camera Management</h2>
           <button className="primary" onClick={() => edit(null)}>

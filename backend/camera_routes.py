@@ -6,7 +6,7 @@ from starlette.concurrency import run_in_threadpool
 from typing import Literal
 from urllib.parse import urlsplit
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 import camera
@@ -173,6 +173,20 @@ def stop(key: int, user: CurrentUser):
         db.enable(key, False, user["id"])
         camera.stop(key)
     return {"ok": True}
+
+
+@router.get("/{key}/preview")
+def preview(key: int, user: CurrentUser):
+    if not cfg.LIVE_PREVIEW:
+        return Response(status_code=204)
+    with camera.registry:
+        cam = camera.active.get(key)
+    if cam is None or cam.row["user_id"] != user["id"]:
+        raise HTTPException(404, "Camera not found.")
+    with cam.lock:
+        if cam.stop.is_set() or cam.status != "Online" or cam.preview is None:
+            return Response(status_code=204)
+        return Response(cam.preview, media_type="image/jpeg")
 
 
 def receive_jpeg(cam: camera.Camera, data: bytes):

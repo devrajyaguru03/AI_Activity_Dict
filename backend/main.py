@@ -73,7 +73,7 @@ async def invalid(request, exc):
 
 @app.get("/api/health")
 def health():
-    return {"model_ready": app.state.ready}
+    return {"model_ready": app.state.ready, "live_preview": cfg.LIVE_PREVIEW}
 
 
 @app.get("/api/alerts")
