@@ -31,6 +31,16 @@ export async function api<T>(
   data?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
+  const response = await request(path, method, data, signal);
+  return response.json();
+}
+
+export async function request(
+  path: string,
+  method = "GET",
+  data?: unknown,
+  signal?: AbortSignal,
+) {
   const response = await fetch(base + path, {
     method,
     credentials: "include",
@@ -49,6 +59,6 @@ export async function api<T>(
     throw Error(
       (await response.json().catch(() => null))?.detail || "Request failed",
     );
-  return response.json();
+  return response;
 }
 export type User = { id: number; company_name: string; email: string };

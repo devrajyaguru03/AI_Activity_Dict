@@ -33,6 +33,7 @@ class Camera:
         self.status = "Connecting"
         self.stop = Event()
         self.latest = None
+        self.preview: bytes | None = None
         self.lock = Lock()
         self.generation = 0
         self.frames = 0
@@ -70,6 +71,7 @@ class Camera:
                 with self.lock:
                     self.generation += 1
                     self.latest = None
+                    self.preview = None
                     self.status = "Offline"
             if not self.stop.wait(cfg.RETRY):
                 self.status = "Reconnecting"
@@ -104,6 +106,7 @@ def stop(key: int) -> None:
             cam.thread.join()
         with cam.lock:
             cam.latest = None
+            cam.preview = None
 
 
 def expire_webcams() -> None:
@@ -111,5 +114,7 @@ def expire_webcams() -> None:
     with registry:
         for key, cam in list(active.items()):
             if cam.row["source_type"] == "usb" and monotonic() - cam.last_frame > 10:
-                cam.stop.set()
+                with cam.lock:
+                    cam.stop.set()
+                    cam.preview = None
                 del active[key]

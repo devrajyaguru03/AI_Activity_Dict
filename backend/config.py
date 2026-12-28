@@ -21,6 +21,7 @@ DB = ROOT / getenv("DATABASE_PATH")
 IMAGES = ROOT / getenv("SNAPSHOT_DIR")
 QUALITY = number("JPEG_QUALITY", int, 1, 100)
 FPS = number("INFERENCE_FPS", float, 0.01)
+LIVE_PREVIEW = getenv("LIVE_PREVIEW", "true").lower() in {"true", "on"}
 FRAMES = number("CONFIRMATION_FRAMES", int, 1)
 WINDOW = number("CONFIRMATION_WINDOW", int, FRAMES)
 IOU = number("CONFIRMATION_IOU", maximum=1)

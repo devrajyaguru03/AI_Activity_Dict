@@ -18,6 +18,32 @@ import camera
 
 
 class Tests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(cfg, "LIVE_PREVIEW", True))
+
+    def test_preview_disabled(self):
+        from threading import Event
+        import worker
+
+        cam = camera.Camera(dict(id=1, source_type="usb"))
+        cam.receive(np.zeros((30, 40, 3), dtype=np.uint8))
+        done = Event()
+
+        def predict(frame):
+            done.set()
+            return {"hug": (0.99, (1, 2, 20, 25))}
+
+        with (
+            patch.multiple(cfg, LIVE_PREVIEW=False, FRAMES=1),
+            patch.object(camera, "running", return_value=[cam]),
+            patch.object(worker, "preview_jpeg") as encode,
+            patch.object(alerts, "save") as save,
+        ):
+            worker.run(predict, done)
+            encode.assert_not_called()
+            save.assert_called_once()
+            self.assertIsNone(cam.preview)
+
     def test_model_boxes(self):
         boxes = [
             [1, 2, 3, 4, 0.6, 8],
@@ -88,6 +114,41 @@ class Tests(unittest.TestCase):
             event = Activity()
             self.assertEqual([event.confirm(box, i / 5) for i, box in enumerate(frames)][-1], expected)
 
+    def test_previews(self):
+        from threading import Event
+        import worker
+
+        cams = [camera.Camera(dict(id=i, source_type="usb")) for i in range(3)]
+        frame = np.zeros((480, 960, 3), dtype=np.uint8)
+        for cam in cams:
+            cam.receive(frame)
+        done = Event()
+
+        def predict(image):
+            if cams[1].frames:
+                # Disconnect while the last prediction is in flight.
+                cams[2].generation += 1
+                done.set()
+            return {} if cams[0].frames else {"hug": (0.1, (30, 40, 200, 300))}
+
+        with (
+            patch.object(camera, "running", return_value=cams),
+            patch.object(alerts, "save") as save,
+            patch.object(worker, "preview_jpeg", wraps=worker.preview_jpeg) as encode,
+        ):
+            worker.run(predict, done)
+            save.assert_not_called()
+            self.assertEqual(encode.call_count, 2)
+        self.assertFalse(frame.any())
+        annotated, clean = [
+            camera.cv2.imdecode(np.frombuffer(cam.preview, np.uint8), 1)
+            for cam in cams[:2]
+        ]
+        self.assertEqual(annotated.shape, (320, 640, 3))
+        self.assertTrue(annotated.any())
+        self.assertFalse(clean.any())
+        self.assertIsNone(cams[2].preview)
+
     def test_worker_storage(self):
         from threading import Event, Lock
         import worker
@@ -125,7 +186,11 @@ class Tests(unittest.TestCase):
                     done.set()
                 return {"hug": (0.8, (10, 20, 80, 90)), "kiss": (0.2, (5, 6, 7, 8))}
 
-            with patch.object(camera, "running", return_value=[cam]):
+            with (
+                patch.object(camera, "running", return_value=[cam]),
+                patch.object(worker, "preview_jpeg", side_effect=RuntimeError),
+                self.assertLogs(level="ERROR"),
+            ):
                 worker.run(predict, done)
             self.assertEqual([r["activity"] for r in db.alerts(10, owner)], ["hug"])
             self.assertTrue(alerts.path_for(1, owner).is_file())
@@ -240,11 +305,16 @@ class Tests(unittest.TestCase):
                             self.assertIn("SameSite=lax", header)
                             cookie = header.split(";")[0]
                         body = response.read()
+                        if path.endswith("/preview"):
+                            self.assertIn("no-store", response.headers["Cache-Control"])
+                        if status == 204:
+                            return
                         if response.headers.get_content_type() == "image/jpeg":
                             return body
                         self.assertNotIn(b"secret", body)
                         return json.loads(body)
 
+                call("cameras/3/preview", status=401)
                 self.assertFalse(call("health")["model_ready"])
                 call("cameras", status=401)
                 call("alerts", status=401)
@@ -373,13 +443,27 @@ class Tests(unittest.TestCase):
                 call("cameras/3/frame", "POST", frame)
                 self.assertEqual(call("cameras")[1]["status"], "Online")
                 self.assertEqual(camera.running()[0].take()[1].shape, (30, 40, 3))
+                cam = camera.running()[0]
+                call("cameras/3/preview", status=204)
+                cam.preview = frame
+                self.assertEqual(call("cameras/3/preview"), frame)
+                self.assertTrue(call("health")["live_preview"])
+                with patch.object(cfg, "LIVE_PREVIEW", False):
+                    self.assertFalse(call("health")["live_preview"])
+                    call("cameras/3/preview", status=204)
                 cookie = b_cookie
+                call("cameras/3/preview", status=404)
                 call("cameras/3/frame", "POST", frame, 404)
                 call("cameras/2/start", "POST", status=409)
                 camera.running()[0].last_frame -= 11
                 camera.expire_webcams()
+                self.assertIsNone(cam.preview)
                 call("cameras/2/start", "POST")
+                cam = camera.running()[0]
+                cam.preview = frame
                 call("cameras/2/stop", "POST")
+                self.assertIsNone(cam.preview)
+                call("cameras/2/preview", status=404)
                 call("cameras/2/frame", "POST", frame, 404)
                 main.app.state.ready = False
                 cookie = a_cookie
